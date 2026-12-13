@@ -35,17 +35,38 @@
     margin-right: 6px; border: 1px solid rgba(0,0,0,.25);
   }
   #legend .row { display: flex; align-items: center; margin: 3px 0; white-space: nowrap; }
+  .pbtns { margin-top: 8px; display: flex; gap: 6px; }
+  .pbtns button { flex: 1; padding: 7px 6px; border: 0; border-radius: 5px; font: 13px -apple-system, system-ui, sans-serif; color: #fff; cursor: pointer; }
+  .pbtns .terr { background: #1e8e3e; }
+  .pbtns .del { background: #c5221f; }
+  .warn { color: #b06000; }
+  #toast {
+    position: absolute; z-index: 1001; left: 50%; bottom: 24px; transform: translateX(-50%);
+    background: #323232; color: #fff; padding: 10px 14px; border-radius: 6px; display: none;
+    font: 14px -apple-system, system-ui, sans-serif; box-shadow: 0 2px 6px rgba(0,0,0,.4); max-width: 80vw;
+  }
+  #toast a { color: #8ab4f8; margin-left: 12px; font-weight: 600; cursor: pointer; }
 </style>
 </head>
 <body>
 <div id="hdr">Not in OTM: <b id="cnt">&hellip;</b><a href="https://docs.google.com/spreadsheets/d/1FWJ2ekBBl_ni-3kiYxvYWLFQZFabm5j2G80sSFZXB84/edit" target="_blank" rel="noopener">Open sheet</a></div>
 <div id="legend"></div>
 <button id="loc" title="Center on me">&#9678;</button>
+<div id="toast"><span id="tmsg"></span><a id="tundo">Undo</a></div>
 <div id="map"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 // The data feed from your Apps Script (Verified?-blank addresses, live).
 var FEED = "https://script.google.com/macros/s/AKfycbxjbqtwg_2kKqNrzJAkW7aRtPXas2jvjetyaCMS87TzsbwrFXCTXLXcA9cpQaC3FaAe/exec";
+var QS = new URLSearchParams(location.search);
+if (QS.get('feed')) { FEED = 'https://script.google.com/macros/s/' + QS.get('feed').replace(/[^\w-]/g, '') + '/exec'; }
+var TEST = QS.get('test') === '1' ? '&test=1' : '';
+// The action key (Delete / Add to territory) is never in this public page.
+// Open the map once with #k=<key> and this phone remembers it.
+var m = location.hash.match(/k=([\w-]+)/);
+if (m) { localStorage.setItem('erieMapKey', m[1]); history.replaceState(null, '', location.pathname + location.search); }
+var KEY = localStorage.getItem('erieMapKey') || '';
+var PINS = {};
 
 var map = L.map('map').setView([42.12, -80.08], 11);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
@@ -62,12 +83,21 @@ window.gotPins = function (pins) {
   var legend = {};
   pins.forEach(function (p) {
     var dir = 'https://www.google.com/maps/dir/?api=1&destination=' + p.lat + ',' + p.lng;
-    var assignedLine = p.as ? ('<br><b>Assigned:</b> ' + p.as) : '';
-    var html = '<b>' + p.a + '</b><br>' + (p.b || '') +
-      (p.s ? '<br><i>' + p.s + '</i>' : '') + assignedLine +
-      '<br><a href="' + dir + '" target="_blank" rel="noopener">Directions</a>';
+    var assignedLine = p.as ? ('<br><b>Assigned:</b> ' + esc(p.as)) : '';
+    var bought = p.d ? ('<br><b>Bought:</b> ' + esc(p.d) + (p.p ? ' &middot; ' + esc(p.p) : '')) : '';
+    var warn = p.g === 'check' ? '<br><span class="warn">&#9888; Spot not exact. Check the address.</span>' : '';
+    var btns = (KEY && p.id) ? ('<div class="pbtns"><button class="terr" onclick="act(\'territory\',\'' + p.id + '\')">Add to territory</button>' +
+      '<button class="del" onclick="act(\'delete\',\'' + p.id + '\')">Delete</button></div>') : '';
+    var html = '<b>' + esc(p.a) + '</b><br>' + esc(p.b || '') +
+      (p.s ? '<br><i>' + esc(p.s) + '</i>' : '') + bought + assignedLine + warn +
+      '<br><a href="' + dir + '" target="_blank" rel="noopener">Directions</a>' + btns;
+    PINS[p.id] = p;
     var marker;
-    if (p.col) {
+    if (p.g === 'check') {
+      marker = L.circleMarker([p.lat, p.lng],
+        { radius: 9, weight: 2, color: '#333', dashArray: '3', fillColor: p.col || '#9e9e9e', fillOpacity: 0.85 });
+      if (p.as && p.col) { legend[p.as] = p.col; }
+    } else if (p.col) {
       marker = L.circleMarker([p.lat, p.lng],
         { radius: 9, weight: 2, color: '#333', fillColor: p.col, fillOpacity: 0.9 });
       if (p.as) { legend[p.as] = p.col; }
@@ -93,13 +123,60 @@ function renderLegend(byName) {
 }
 
 // Load (and reload) the feed via JSONP so it stays current.
-function load() {
+function esc(t) {
+  return String(t).replace(/[&<>"']/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; });
+}
+
+function load(force) {
+  if (!force && document.querySelector('.leaflet-popup')) { return; }  // don't close an open popup
   var s = document.createElement('script');
-  s.src = FEED + '?callback=gotPins&t=' + Date.now();
+  s.src = FEED + '?callback=gotPins' + TEST + '&t=' + Date.now();
   document.body.appendChild(s);
   setTimeout(function () { s.remove(); }, 15000);
 }
-load();
+// One map action via JSONP: delete | restore | territory | unterritory.
+var cbN = 0;
+function call(action, id, done) {
+  var name = 'actcb' + (++cbN);
+  var s = document.createElement('script');
+  var timer = setTimeout(function () { done({ ok: false, error: 'no answer (check signal)' }); delete window[name]; s.remove(); }, 30000);
+  window[name] = function (r) { clearTimeout(timer); delete window[name]; s.remove(); done(r); };
+  s.src = FEED + '?callback=' + name + TEST + '&action=' + action + '&id=' + encodeURIComponent(id) +
+    '&key=' + encodeURIComponent(KEY) + '&t=' + Date.now();
+  document.body.appendChild(s);
+}
+
+function act(action, id) {
+  var p = PINS[id] || { a: 'this address' };
+  var q = action === 'delete'
+    ? 'Delete ' + p.a + ' from the sheet?\n\nIt moves to the "Deleted" tab. You can undo.'
+    : 'Add ' + p.a + ' to the OTM "New Addresses" territory?';
+  if (!confirm(q)) { return; }
+  map.closePopup();
+  toast('Working...', null);
+  call(action, id, function (r) {
+    if (!r.ok) { toast('Not done: ' + (r.error || 'error'), null); return; }
+    var undo = action === 'delete' ? 'restore' : 'unterritory';
+    toast(action === 'delete' ? 'Deleted ' + p.a : 'Queued for OTM: ' + p.a, function () {
+      toast('Undoing...', null);
+      call(undo, id, function (u) { toast(u.ok ? 'Undone' : 'Undo failed: ' + (u.error || ''), null); load(true); });
+    });
+    load(true);
+  });
+}
+
+var toastTimer = null;
+function toast(msg, onUndo) {
+  var el = document.getElementById('toast'), u = document.getElementById('tundo');
+  document.getElementById('tmsg').textContent = msg;
+  u.style.display = onUndo ? 'inline' : 'none';
+  u.onclick = function () { el.style.display = 'none'; onUndo(); };
+  el.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { el.style.display = 'none'; }, onUndo ? 30000 : 6000);
+}
+
+load(true);
 setInterval(load, 60000); // refresh every 60 seconds
 
 // "You are here" blue dot (works because this is a normal hosted page).
