@@ -17,6 +17,8 @@
   }
   #hdr a { color: #1a73e8; text-decoration: none; margin-left: 8px; font-size: 13px; }
   #hdr a:hover { text-decoration: underline; }
+  #who { margin-top: 6px; font-size: 12px; color: #444; }
+  #who a { margin-left: 6px; font-size: 12px; }
   #loc {
     position: absolute; z-index: 1000; right: 10px; bottom: 24px;
     width: 44px; height: 44px; border: 0; border-radius: 50%;
@@ -49,23 +51,30 @@
 </style>
 </head>
 <body>
-<div id="hdr">Not in OTM: <b id="cnt">&hellip;</b><a href="https://docs.google.com/spreadsheets/d/1FWJ2ekBBl_ni-3kiYxvYWLFQZFabm5j2G80sSFZXB84/edit" target="_blank" rel="noopener">Open sheet</a></div>
+<div id="hdr">Not in OTM: <b id="cnt">&hellip;</b><a href="https://docs.google.com/spreadsheets/d/1FWJ2ekBBl_ni-3kiYxvYWLFQZFabm5j2G80sSFZXB84/edit" target="_blank" rel="noopener">Open sheet</a><div id="who"></div><div id="gbtn"></div></div>
 <div id="legend"></div>
 <button id="loc" title="Center on me">&#9678;</button>
 <div id="toast"><span id="tmsg"></span><a id="tundo">Undo</a></div>
 <div id="map"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 // The data feed from your Apps Script (Verified?-blank addresses, live).
 var FEED = "https://script.google.com/macros/s/AKfycbxjbqtwg_2kKqNrzJAkW7aRtPXas2jvjetyaCMS87TzsbwrFXCTXLXcA9cpQaC3FaAe/exec";
 var QS = new URLSearchParams(location.search);
 if (QS.get('feed')) { FEED = 'https://script.google.com/macros/s/' + QS.get('feed').replace(/[^\w-]/g, '') + '/exec'; }
 var TEST = QS.get('test') === '1' ? '&test=1' : '';
-// The action key (Delete / Add to territory) is never in this public page.
-// Open the map once with #k=<key> and this phone remembers it.
-var m = location.hash.match(/k=([\w-]+)/);
-if (m) { localStorage.setItem('erieMapKey', m[1]); history.replaceState(null, '', location.pathname + location.search); }
-var KEY = localStorage.getItem('erieMapKey') || '';
+// Delete / Add to territory need a Google sign-in with an allowed email
+// (checked by the Apps Script, not here). Adam 2026-12-13.
+var CLIENT_ID = '318574894806-q1hudc4votf3628173jja7eln18ca6hh.apps.googleusercontent.com';
+localStorage.removeItem('erieMapKey');              // old private-link key, retired
+var TOKEN = '', ALLOWED = false, EMAIL = '';
+(function () {
+  try {
+    var t = JSON.parse(localStorage.getItem('erieMapTok') || 'null');
+    if (t && t.exp * 1000 > Date.now() + 60000) { TOKEN = t.tok; }
+  } catch (e) {}
+})();
 var PINS = {};
 
 var map = L.map('map').setView([42.12, -80.08], 11);
@@ -86,7 +95,7 @@ window.gotPins = function (pins) {
     var assignedLine = p.as ? ('<br><b>Assigned:</b> ' + esc(p.as)) : '';
     var bought = p.d ? ('<br><b>Bought:</b> ' + esc(p.d) + (p.p ? ' &middot; ' + esc(p.p) : '')) : '';
     var warn = p.g === 'check' ? '<br><span class="warn">&#9888; Spot not exact. Check the address.</span>' : '';
-    var btns = (KEY && p.id) ? ('<div class="pbtns"><button class="terr" onclick="act(\'territory\',\'' + p.id + '\')">Add to territory</button>' +
+    var btns = (ALLOWED && p.id) ? ('<div class="pbtns"><button class="terr" onclick="act(\'territory\',\'' + p.id + '\')">Add to territory</button>' +
       '<button class="del" onclick="act(\'delete\',\'' + p.id + '\')">Delete</button></div>') : '';
     var html = '<b>' + esc(p.a) + '</b><br>' + esc(p.b || '') +
       (p.s ? '<br><i>' + esc(p.s) + '</i>' : '') + bought + assignedLine + warn +
@@ -142,7 +151,7 @@ function call(action, id, done) {
   var timer = setTimeout(function () { done({ ok: false, error: 'no answer (check signal)' }); delete window[name]; s.remove(); }, 30000);
   window[name] = function (r) { clearTimeout(timer); delete window[name]; s.remove(); done(r); };
   s.src = FEED + '?callback=' + name + TEST + '&action=' + action + '&id=' + encodeURIComponent(id) +
-    '&key=' + encodeURIComponent(KEY) + '&t=' + Date.now();
+    '&tok=' + encodeURIComponent(TOKEN) + '&t=' + Date.now();
   document.body.appendChild(s);
 }
 
@@ -155,7 +164,10 @@ function act(action, id) {
   map.closePopup();
   toast('Working...', null);
   call(action, id, function (r) {
-    if (!r.ok) { toast('Not done: ' + (r.error || 'error'), null); return; }
+    if (!r.ok) {
+      if (/sign in/.test(r.error || '')) { signOut(true); }
+      toast('Not done: ' + (r.error || 'error'), null); return;
+    }
     var undo = action === 'delete' ? 'restore' : 'unterritory';
     toast(action === 'delete' ? 'Deleted ' + p.a : 'Queued for OTM: ' + p.a, function () {
       toast('Undoing...', null);
@@ -175,6 +187,51 @@ function toast(msg, onUndo) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(function () { el.style.display = 'none'; }, onUndo ? 30000 : 6000);
 }
+
+// --- Google sign-in ---------------------------------------------------------
+function jwtExp(tok) {
+  try { return JSON.parse(atob(tok.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp; } catch (e) { return 0; }
+}
+function onGoogle(resp) {
+  TOKEN = resp.credential;
+  localStorage.setItem('erieMapTok', JSON.stringify({ tok: TOKEN, exp: jwtExp(TOKEN) }));
+  checkWho();
+}
+function checkWho() {
+  if (!TOKEN) { showWho(); return; }
+  call('whoami', '', function (r) {
+    ALLOWED = !!(r.ok && r.allowed); EMAIL = r.email || '';
+    if (!r.ok) { TOKEN = ''; localStorage.removeItem('erieMapTok'); }
+    showWho(); load(true);
+  });
+}
+function signOut(quiet) {
+  TOKEN = ''; ALLOWED = false; EMAIL = '';
+  localStorage.removeItem('erieMapTok');
+  if (window.google && google.accounts) { google.accounts.id.disableAutoSelect(); }
+  showWho(); load(true);
+}
+function showWho() {
+  var who = document.getElementById('who'), b = document.getElementById('gbtn');
+  if (TOKEN && EMAIL) {
+    who.innerHTML = (ALLOWED ? '&#10003; ' : '') + esc(EMAIL) + (ALLOWED ? '' : ' (view only)') +
+      '<a href="#" onclick="signOut();return false;">Sign out</a>';
+    b.style.display = 'none';
+  } else {
+    who.innerHTML = '';
+    b.style.display = 'block';
+    if (window.google && google.accounts && CLIENT_ID.indexOf('PASTE') !== 0) {
+      google.accounts.id.renderButton(b, { type: 'standard', size: 'small', text: 'signin', theme: 'outline' });
+    }
+  }
+}
+function initGoogle() {
+  if (!(window.google && google.accounts)) { setTimeout(initGoogle, 300); return; }
+  if (CLIENT_ID.indexOf('PASTE') === 0) { return; }
+  google.accounts.id.initialize({ client_id: CLIENT_ID, callback: onGoogle, auto_select: true });
+  if (TOKEN) { checkWho(); } else { showWho(); google.accounts.id.prompt(); }  // returning user: quiet re-sign-in
+}
+initGoogle();
 
 load(true);
 setInterval(load, 60000); // refresh every 60 seconds
