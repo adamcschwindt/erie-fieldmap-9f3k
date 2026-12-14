@@ -7,6 +7,7 @@
 <title>Erie &mdash; Not in OTM</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <style>
+.pin{background:none;border:none;filter:drop-shadow(0 1px 2px rgba(0,0,0,.5));}
   html, body { height: 100%; margin: 0; }
   #map { position: absolute; inset: 0; }
   #hdr {
@@ -102,17 +103,8 @@ window.gotPins = function (pins) {
       '<br><a href="' + dir + '" target="_blank" rel="noopener">Directions</a>' + btns;
     PINS[p.id] = p;
     var marker;
-    if (p.g === 'check') {
-      marker = L.circleMarker([p.lat, p.lng],
-        { radius: 9, weight: 2, color: '#333', dashArray: '3', fillColor: p.col || '#9e9e9e', fillOpacity: 0.85 });
-      if (p.as && p.col) { legend[p.as] = p.col; }
-    } else if (p.col) {
-      marker = L.circleMarker([p.lat, p.lng],
-        { radius: 9, weight: 2, color: '#333', fillColor: p.col, fillOpacity: 0.9 });
-      if (p.as) { legend[p.as] = p.col; }
-    } else {
-      marker = L.marker([p.lat, p.lng]);
-    }
+    if (p.as && p.col) { legend[p.as] = p.col; }
+    marker = L.marker([p.lat, p.lng], { icon: pinIcon(p.col || (p.g === 'check' ? '#ff6d00' : '#2a81cb'), p.g === 'check') });
     marker.addTo(pinLayer).bindPopup(html);
     bounds.push([p.lat, p.lng]);
   });
@@ -197,6 +189,19 @@ function onGoogle(resp) {
   localStorage.setItem('erieMapTok', JSON.stringify({ tok: TOKEN, exp: jwtExp(TOKEN) }));
   checkWho();
 }
+// Pin shapes (Adam 2026-12-14: circles hard to see). Same teardrop for every pin;
+// fill = assigned color (blue if none); 'check' pins get an orange ring and a '?'.
+function pinIcon(fill, check) {
+  var ring = check ? (fill === '#ff6d00' ? '#7a2e00' : '#ff6d00') : '#ffffff';
+  var mark = check
+    ? '<text x="15" y="20" text-anchor="middle" font-size="15" font-weight="bold" font-family="Arial" fill="#fff">?</text>'
+    : '<circle cx="15" cy="15" r="5" fill="#fff"/>';
+  var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="42" viewBox="0 0 30 42">' +
+    '<path d="M15 1C7.3 1 1 7.2 1 14.9 1 25.4 15 41 15 41s14-15.6 14-26.1C29 7.2 22.7 1 15 1z" fill="' + fill +
+    '" stroke="' + ring + '" stroke-width="' + (check ? 3.5 : 2) + '"/>' + mark + '</svg>';
+  return L.divIcon({ className: 'pin', html: svg, iconSize: [30, 42], iconAnchor: [15, 41], popupAnchor: [0, -36] });
+}
+
 function checkWho() {
   if (!TOKEN) { showWho(); return; }
   call('whoami', '', function (r) {
