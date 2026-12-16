@@ -55,7 +55,7 @@
 <div id="hdr">Not in OTM: <b id="cnt">&hellip;</b><a href="https://docs.google.com/spreadsheets/d/1FWJ2ekBBl_ni-3kiYxvYWLFQZFabm5j2G80sSFZXB84/edit" target="_blank" rel="noopener">Open sheet</a><div id="who"></div><div id="gbtn"></div></div>
 <div id="legend"></div>
 <button id="loc" title="Center on me">&#9678;</button>
-<div id="ver" style="position:absolute;z-index:1000;left:8px;bottom:4px;font:10px sans-serif;color:#666">map v12/16b</div>
+<div id="ver" style="position:absolute;z-index:1000;left:8px;bottom:4px;font:10px sans-serif;color:#666">map v12/16c</div>
 <div id="toast"><span id="tmsg"></span><a id="tundo">Undo</a></div>
 <div id="map"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -262,13 +262,25 @@ function _locErr(err) {
 if (navigator.geolocation) {
   navigator.geolocation.watchPosition(function (pos) { _gotPos(pos, false); }, function () {}, { enableHighAccuracy: true, maximumAge: 10000 });
 }
+var locTry = 0;
 document.getElementById('loc').onclick = function () {
   if (!navigator.geolocation) { toast('This browser cannot share location.'); return; }
-  toast('Finding you...');
+  var my = ++locTry, done = false;
+  toast('Finding you...'); clearTimeout(toastTimer);           // stays up until we hear back
   if (me) { map.setView(me.getLatLng(), 16); }
   locWarned = false;
-  navigator.geolocation.getCurrentPosition(function (pos) { _gotPos(pos, true); }, _locErr,
-    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  function ok(pos) { if (my !== locTry || done) { return; } done = true; _gotPos(pos, true); }
+  function fail(err) { if (my !== locTry || done) { return; } done = true; _locErr(err); }
+  // 2026-12-16 v12/16c: quick coarse fix first (cell/Wi-Fi, can use a fix up to 5 min old),
+  // then a precise one; and our own 25 s limit in case the phone never answers.
+  navigator.geolocation.getCurrentPosition(ok, function (err) {
+    if (err && err.code === 1) { fail(err); return; }
+    navigator.geolocation.getCurrentPosition(ok, fail, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 });
+  setTimeout(function () {
+    if (my === locTry && !done) { done = true;
+      toast('The phone did not send a location. In Chrome: tap ... > Settings > Content Settings / Site settings > Location, allow this site; or open the map in Safari.'); }
+  }, 25000);
 };
 </script>
 </body>
