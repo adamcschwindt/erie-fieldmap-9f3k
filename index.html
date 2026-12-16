@@ -55,7 +55,7 @@
 <div id="hdr">Not in OTM: <b id="cnt">&hellip;</b><a href="https://docs.google.com/spreadsheets/d/1FWJ2ekBBl_ni-3kiYxvYWLFQZFabm5j2G80sSFZXB84/edit" target="_blank" rel="noopener">Open sheet</a><div id="who"></div><div id="gbtn"></div></div>
 <div id="legend"></div>
 <button id="loc" title="Center on me">&#9678;</button>
-<div id="ver" style="position:absolute;z-index:1000;left:8px;bottom:4px;font:10px sans-serif;color:#666">map v12/16c</div>
+<div id="ver" style="position:absolute;z-index:1000;left:8px;bottom:4px;font:10px sans-serif;color:#666">map v12/16d</div>
 <div id="toast"><span id="tmsg"></span><a id="tundo">Undo</a></div>
 <div id="map"></div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -250,13 +250,11 @@ function _gotPos(pos, center) {
   var ll = [pos.coords.latitude, pos.coords.longitude];
   if (me) { me.setLatLng(ll); }
   else { me = L.circleMarker(ll, { radius: 8, color: '#1a73e8', fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map).bindPopup('You are here'); }
-  if (center) { map.setView(ll, 16); toast('Centered on you (within ' + Math.round(pos.coords.accuracy) + ' m)'); }
+  if (center) { map.setView(ll, 16); }
 }
 function _locErr(err) {
   if (locWarned) { return; } locWarned = true;
-  var why = (err && err.code === 1)
-    ? 'Location is blocked for this page. On iPhone: Settings > Privacy & Security > Location Services > Safari Websites > While Using, then reload. In Chrome: tap the lock icon by the address > Location > Allow.'
-    : 'Could not get your location right now (' + ((err && err.message) || 'no signal') + '). Try again outside or in a moment.';
+  var why = (err && err.code === 1) ? 'Location is off for this page.' : 'Could not get your location.';
   toast(why);
 }
 if (navigator.geolocation) {
@@ -266,7 +264,6 @@ var locTry = 0;
 document.getElementById('loc').onclick = function () {
   if (!navigator.geolocation) { toast('This browser cannot share location.'); return; }
   var my = ++locTry, done = false;
-  toast('Finding you...'); clearTimeout(toastTimer);           // stays up until we hear back
   if (me) { map.setView(me.getLatLng(), 16); }
   locWarned = false;
   function ok(pos) { if (my !== locTry || done) { return; } done = true; _gotPos(pos, true); }
@@ -279,7 +276,7 @@ document.getElementById('loc').onclick = function () {
   }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 300000 });
   setTimeout(function () {
     if (my === locTry && !done) { done = true;
-      toast('The phone did not send a location. In Chrome: tap ... > Settings > Content Settings / Site settings > Location, allow this site; or open the map in Safari.'); }
+      toast('Could not get your location.'); }
   }, 25000);
 };
 </script>
