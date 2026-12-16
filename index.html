@@ -241,16 +241,33 @@ initGoogle();
 load(true);
 setInterval(load, 60000); // refresh every 60 seconds
 
-// "You are here" blue dot (works because this is a normal hosted page).
-var me = null;
-if (navigator.geolocation) {
-  navigator.geolocation.watchPosition(function (pos) {
-    var ll = [pos.coords.latitude, pos.coords.longitude];
-    if (me) { me.setLatLng(ll); }
-    else { me = L.circleMarker(ll, { radius: 8, color: '#1a73e8', fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map).bindPopup('You are here'); }
-  }, function () {}, { enableHighAccuracy: true });
+// "You are here" blue dot. 2026-12-16 (Adam: "my location blue button doesn't seem to work"):
+// the button used to do nothing until a fix had come in, and errors were silent. Now a tap
+// asks for the location itself and says why when the phone refuses.
+var me = null, locWarned = false;
+function _gotPos(pos, center) {
+  var ll = [pos.coords.latitude, pos.coords.longitude];
+  if (me) { me.setLatLng(ll); }
+  else { me = L.circleMarker(ll, { radius: 8, color: '#1a73e8', fillColor: '#1a73e8', fillOpacity: 1 }).addTo(map).bindPopup('You are here'); }
+  if (center) { map.setView(ll, 15); }
 }
-document.getElementById('loc').onclick = function () { if (me) { map.setView(me.getLatLng(), 14); } };
+function _locErr(err) {
+  if (locWarned) { return; } locWarned = true;
+  var why = (err && err.code === 1)
+    ? 'Location is blocked for this page. On iPhone: Settings > Privacy & Security > Location Services > Safari Websites > While Using, then reload. In Chrome: tap the lock icon by the address > Location > Allow.'
+    : 'Could not get your location right now (' + ((err && err.message) || 'no signal') + '). Try again outside or in a moment.';
+  alert(why);
+}
+if (navigator.geolocation) {
+  navigator.geolocation.watchPosition(function (pos) { _gotPos(pos, false); }, function () {}, { enableHighAccuracy: true, maximumAge: 10000 });
+}
+document.getElementById('loc').onclick = function () {
+  if (!navigator.geolocation) { alert('This browser cannot share location.'); return; }
+  if (me) { map.setView(me.getLatLng(), 15); }
+  locWarned = false;
+  navigator.geolocation.getCurrentPosition(function (pos) { _gotPos(pos, true); }, _locErr,
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+};
 </script>
 </body>
 </html>
