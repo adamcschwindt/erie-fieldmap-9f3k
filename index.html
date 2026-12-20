@@ -93,7 +93,7 @@ window.gotPins = function (pins) {
   var bounds = [];
   var legend = {};
   pins.forEach(function (p) {
-    var dir = 'https://www.google.com/maps/dir/?api=1&destination=' + p.lat + ',' + p.lng;
+    var dir = 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(p.a + ', ' + (p.c || 'Erie') + ', PA' + (p.z ? ' ' + p.z : ''));
     var assignedLine = p.as ? ('<br><b>Assigned:</b> ' + esc(p.as)) : '';
     var bought = p.d ? ('<br><b>Bought:</b> ' + esc(p.d) + (p.p ? ' &middot; ' + esc(p.p) : '')) : '';
     var warn = p.g === 'check' ? '<br><span class="warn">&#9888; Spot not exact. Check the address.</span>' : '';
